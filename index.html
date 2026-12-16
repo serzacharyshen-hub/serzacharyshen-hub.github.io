@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Your bag · LumiVow Lab Grown Diamonds</title>
+<!-- If Meta asks you to verify this domain, paste its meta tag on the next line: -->
+
+<style>
+  :root { --ink:#1d1b19; --muted:#6f6a64; --line:#e8e3dc; --bg:#faf8f5; --accent:#1d1b19; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color:var(--ink); background:var(--bg); }
+  header { text-align:center; padding:28px 16px 8px; }
+  header .brand { font-family: Georgia, "Times New Roman", serif; font-size:24px; letter-spacing:.02em; }
+  header .sub { color:var(--muted); font-size:14px; margin-top:2px; }
+  main { max-width:640px; margin:0 auto; padding:16px; }
+  h1 { font-size:20px; font-weight:600; margin:16px 0 12px; }
+  .item { display:flex; gap:14px; background:#fff; border:1px solid var(--line); border-radius:12px; padding:14px; margin-bottom:12px; }
+  .item img { width:92px; height:92px; object-fit:cover; border-radius:8px; background:#eee; flex:none; }
+  .info { flex:1; min-width:0; }
+  .title { font-weight:600; font-size:15px; line-height:1.35; }
+  .opt { color:var(--muted); font-size:14px; margin-top:4px; }
+  .row { display:flex; justify-content:space-between; align-items:center; margin-top:10px; gap:10px; flex-wrap:wrap; }
+  .price { font-size:15px; }
+  .price small { color:var(--muted); }
+  .btn { display:inline-block; background:var(--accent); color:#fff; text-decoration:none; padding:10px 16px; border-radius:999px; font-size:14px; font-weight:600; white-space:nowrap; }
+  .btn:hover { opacity:.88; }
+  .oos { color:#a33; font-size:13px; }
+  .summary { background:#fff; border:1px solid var(--line); border-radius:12px; padding:14px 16px; margin-top:4px; }
+  .summary .line { display:flex; justify-content:space-between; }
+  .summary .total { font-weight:600; font-size:17px; border-top:1px solid var(--line); margin-top:8px; padding-top:8px; }
+  .coupon { background:#fff7e6; border:1px solid #f1dfb5; border-radius:10px; padding:10px 14px; margin:12px 0; font-size:14px; }
+  .coupon code { font-weight:700; font-size:15px; }
+  .note { color:var(--muted); font-size:13px; margin-top:14px; text-align:center; }
+  .empty { text-align:center; padding:40px 16px; color:var(--muted); }
+  .empty .btn { margin-top:14px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">LumiVow Lab Grown Diamonds</div>
+  <div class="sub">Handmade lab grown diamond jewelry</div>
+</header>
+<main id="app"><p class="empty">Loading your bag…</p></main>
+
+<script>
+/* ───── Settings ───── */
+const SHEET_ID   = '1rTlx3cFdBMeN-bj9GUit-3YCjri_7FPb3HCQ5F58WfE'; // your Etsy Feed Google Sheet
+const SHEET_TAB  = 'Feed';
+const SHOP_URL   = 'https://lumivowdiamonds.etsy.com';
+const AUTO_REDIRECT_SECONDS = 0; // e.g. 3 = jump straight to Etsy when the bag has one item. 0 = off.
+/* ─────────────────── */
+
+const app = document.getElementById('app');
+const params = new URLSearchParams(location.search);
+const coupon = (params.get('coupon') || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40);
+
+// products=ID:QTY,ID:QTY  (Meta escapes , and : — URLSearchParams decodes them)
+const cart = (params.get('products') || '')
+  .split(',')
+  .map(s => s.trim()).filter(Boolean)
+  .map(s => {
+    const i = s.lastIndexOf(':');
+    const id = (i > 0 ? s.slice(0, i) : s).replace(/[^A-Za-z0-9_.-]/g, '');
+    const qty = Math.max(1, Math.min(99, parseInt(i > 0 ? s.slice(i + 1) : '1', 10) || 1));
+    return { id, qty };
+  })
+  .filter(p => p.id)
+  .slice(0, 20);
+
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
+}
+function listingIdFrom(id) { return String(id).split('-')[0]; }
+function withCoupon(url) {
+  if (!coupon) return url;
+  return url + (url.indexOf('?') >= 0 ? '&' : '?') + 'coupon=' + encodeURIComponent(coupon);
+}
+function parsePrice(s) {
+  const m = String(s || '').match(/([\d.,]+)\s*([A-Z]{3})?/);
+  if (!m) return null;
+  return { amount: parseFloat(m[1].replace(/,/g, '')), currency: m[2] || 'USD' };
+}
+function money(amount, currency) {
+  try { return new Intl.NumberFormat('en-US', { style:'currency', currency: currency || 'USD' }).format(amount); }
+  catch (e) { return amount.toFixed(2) + ' ' + (currency || ''); }
+}
+
+function showEmpty(msg) {
+  app.innerHTML = '<div class="empty"><p>' + esc(msg) + '</p><a class="btn" href="' + esc(withCoupon(SHOP_URL)) + '">Visit our Etsy shop</a></div>';
+}
+
+function render(rowsById) {
+  let subtotal = 0, currency = 'USD', html = '<h1>Your bag</h1>';
+  const links = [];
+
+  if (coupon) {
+    html += '<div class="coupon">Your code <code>' + esc(coupon) + '</code> will be added on Etsy. If it isn\'t, enter it at Etsy checkout.</div>';
+  }
+
+  cart.forEach(p => {
+    const r = rowsById[p.id];
+    const lid = listingIdFrom(p.id);
+    const link = withCoupon((r && r.link) || (SHOP_URL + '/listing/' + lid));
+    links.push(link);
+    const pr = r ? parsePrice(r.price) : null;
+    if (pr) { subtotal += pr.amount * p.qty; currency = pr.currency; }
+    const title = r ? r.title.replace(/\s+-\s+[^-]*$/, '') : 'Item ' + lid;
+    html += '<div class="item">' +
+      (r && r.image ? '<img src="' + esc(r.image) + '" alt="">' : '<img alt="">') +
+      '<div class="info">' +
+        '<div class="title">' + esc(title) + '</div>' +
+        (r && r.options ? '<div class="opt">' + esc(r.options) + '</div>' : '') +
+        '<div class="opt">Quantity: ' + p.qty + '</div>' +
+        (r && r.availability === 'out of stock' ? '<div class="oos">Currently made to order — check availability on Etsy</div>' : '') +
+        '<div class="row">' +
+          '<span class="price">' + (pr ? money(pr.amount * p.qty, pr.currency) + (p.qty > 1 ? ' <small>(' + money(pr.amount, pr.currency) + ' each)</small>' : '') : '') + '</span>' +
+          '<a class="btn" href="' + esc(link) + '">Buy on Etsy</a>' +
+        '</div>' +
+      '</div></div>';
+  });
+
+  if (subtotal > 0) {
+    html += '<div class="summary"><div class="line total"><span>Subtotal</span><span>' + money(subtotal, currency) + '</span></div>' +
+      '<div class="line" style="color:var(--muted);font-size:13px;margin-top:4px"><span>Shipping and tax are calculated at Etsy checkout.</span></div></div>';
+  }
+  html += '<p class="note">Checkout is completed securely on Etsy. On each listing, choose the same options and quantity shown here.</p>';
+  app.innerHTML = html;
+
+  if (AUTO_REDIRECT_SECONDS > 0 && cart.length === 1) {
+    setTimeout(() => { location.href = links[0]; }, AUTO_REDIRECT_SECONDS * 1000);
+  }
+}
+
+// Read only the rows we need from the Feed sheet (sheet must be "Anyone with the link: Viewer").
+window.onFeed = function (resp) {
+  const rowsById = {};
+  try {
+    (resp.table.rows || []).forEach(row => {
+      const v = row.c.map(c => (c && c.v != null) ? String(c.v) : '');
+      rowsById[v[0]] = { title: v[1], availability: v[2], price: v[3], link: v[4], image: v[5], options: v[6] };
+    });
+  } catch (e) { /* fall back to plain listing links */ }
+  render(rowsById);
+};
+
+if (!cart.length) {
+  showEmpty('Your bag is empty.');
+} else {
+  const where = cart.map(p => "A = '" + p.id + "'").join(' or ');
+  const tq = 'select A,C,E,G,H,I,T where ' + where;
+  const s = document.createElement('script');
+  s.src = 'https://docs.google.com/spreadsheets/d/' + SHEET_ID + '/gviz/tq?headers=1&sheet=' + encodeURIComponent(SHEET_TAB) +
+          '&tqx=responseHandler:onFeed&tq=' + encodeURIComponent(tq);
+  s.onerror = () => render({});
+  document.head.appendChild(s);
+  setTimeout(() => { if (/Loading/.test(app.textContent)) render({}); }, 8000);
+}
+</script>
+</body>
+</html>
